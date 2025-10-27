@@ -1,0 +1,11 @@
+openai
+txt
+fastapi
+jinja2
+python-multipart
+uvicorn[standard]
+sqlalchemy
+pymysql
+python-dotenv
+numPy
+markdown

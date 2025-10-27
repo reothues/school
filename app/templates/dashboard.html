@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Student Practice Portal</title>
+  <link rel="stylesheet" href="{{ request.url_for('static', path='style.css') }}">
+</head>
+<body>
+  <header class="page-header">
+    <div>
+      <h1>Daily Practice</h1>
+      <p class="subheading">Work through your questions, check answers, and track progress.</p>
+    </div>
+    <section class="overall-card">
+      <h2>Today's Progress</h2>
+      <p class="overall-percentage">{{ summary.overall.percentage }}%</p>
+      <p>{{ summary.overall.score }} / {{ summary.overall.possible }} points • {{ summary.overall.completed }} of {{ summary.overall.total }} questions completed</p>
+    </section>
+  </header>
+
+  {% if message %}
+  <section class="flash-message">
+    <p>{{ message }}</p>
+  </section>
+  {% endif %}
+
+  <main>
+    {% for subject_group in questions|groupby('subject_name') %}
+    {% set subject_name = subject_group.grouper %}
+    {% set stats = subject_stats.get(subject_name) %}
+    {% set subject_items = subject_group.list %}
+    {% set subject_id = subject_items[0].subject_id if subject_items %}
+    {% set subject_group_options = group_options.get(subject_id, []) if subject_id %}
+    {% set active_group = active_group_details.get(subject_id) if subject_id %}
+    <section class="subject-card">
+      <header class="subject-header">
+        <div>
+          <h2>{{ subject_name }}</h2>
+          {% if stats %}
+          <p class="subject-progress">{{ stats.completed }} / {{ stats.total }} complete • {{ stats.score }} / {{ stats.possible }} pts • {{ stats.percentage }}%</p>
+          {% endif %}
+          {% if active_group %}
+          <p class="subject-group-label">{{ active_group.label }} • {{ active_group.progress_text }}</p>
+          {% endif %}
+        </div>
+        <div class="subject-actions">
+          {% if subject_group_options %}
+          <form method="post" action="{{ request.url_for('switch_group') }}" class="group-switch-form">
+            <input type="hidden" name="subject_id" value="{{ subject_id }}">
+            <input type="hidden" name="groups" value="{{ group_selection_param }}">
+            <label class="sr-only" for="group-select-{{ subject_id }}">Choose practice group</label>
+            <select id="group-select-{{ subject_id }}" name="group_key" onchange="this.form.submit()">
+              {% for option in subject_group_options %}
+              {% set is_selected = resolved_group_selection.get(subject_id) == option.group_key %}
+              <option value="{{ option.group_key }}" {% if is_selected %}selected{% endif %}>
+                {{ option.label }} • {{ option.progress_text }}
+              </option>
+              {% endfor %}
+            </select>
+          </form>
+          {% endif %}
+          <form method="post" action="{{ request.url_for('generate_subject_practices') }}" class="generate-subject-form">
+            <input type="hidden" name="subject_id" value="{{ subject_id }}">
+            <input type="hidden" name="groups" value="{{ group_selection_param }}">
+            <button type="submit" class="generate-button">Generate Subject Practice Set</button>
+          </form>
+        </div>
+      </header>
+      <div class="criteria-list">
+        {% for question in subject_group.list %}
+        {% set key = question.response_key or question.practice_id|string %}
+        {% set record = summary.answers.get(key) %}
+        {% set is_pending = question.last_score is none %}
+        {% set has_practice = question.practice_id is not none %}
+        {% set highlight = ' practice-focus' if has_practice and key == focus_question_id else '' %}
+        {% if record %}
+        {% set state_class = 'practice-correct' if record.correct else 'practice-incorrect' %}
+        {% else %}
+        {% set state_class = 'practice-open' %}
+        {% endif %}
+        <article class="criterion-card">
+          <header class="criterion-header">
+        
+            <div>
+              <h3>
+                {% if question.criterion_code %}
+                  Criterion {{ question.criterion_code }}
+                {% else %}
+                  Criterion
+                {% endif %}
+                -
+                {{ question.criterion_title }}
+              </h3>
+              {% if question.criterion_description %}
+              <span class="criterion-description">{{ question.criterion_description }}</span>
+              {% endif %}
+            </div>
+            <span class="criterion-score-badge {% if is_pending %}criterion-score-missing{% endif %}">
+              {% if question.last_score is not none and question.max_level %}
+                {{ question.last_score }} / {{ question.max_level }}
+              {% elif question.last_score is not none %}
+                {{ question.last_score }}
+              {% else %}
+                Not scored
+              {% endif %}
+            </span>
+          </header>
+          {% if has_practice %}
+          <div class="practice-card{{ highlight }} {{ state_class }}" data-practice-card="{{ key }}">
+            <h4>Practice: {{ question.practice_name or 'Generated Practice' }}</h4>
+            {% if question.guidance_text %}
+            <div class="practice-description markdown-body">{{ question.practice_description|markdown }}</div>
+            {% elif question.practice_description %}
+            <div class="practice-guidance markdown-body">{{ question.guidance_text|markdown }}</div>
+            {% endif %}
+            <form method="post" action="{{ request.url_for('check_answer') }}" class="check-answer-form">
+              <input type="hidden" name="question_id" value="{{ key }}">
+              <input type="hidden" name="groups" value="{{ group_selection_param }}">
+              <label class="sr-only" for="answer-{{ key }}">Your answer</label>
+              <textarea
+                autogrow="autogrow"
+                id="answer-{{ key }}"
+                name="answer"
+                placeholder="Type your answer"
+                autocomplete="off"
+              >{{ record.submitted_answer if record else '' }}</textarea>
+              <button type="submit">Check Answer</button>
+            </form>
+            <div class="practice-results" data-result-container>
+              <div class="practice-results-grid" data-results-grid {% if not record %}hidden{% endif %}>
+                <section class="practice-result-panel">
+                  <h5>Score &amp; Rationale</h5>
+                  <p class="practice-result-score" data-result-score>
+                    {% if record and record.raw_score is not none %}
+                      {{ record.raw_score }} / {{ record.raw_max_score or question.max_level or question.points or 0 }}
+                    {% endif %}
+                  </p>
+                  <p class="practice-result-text" data-result-explanation>
+                    {% if record and record.evaluation_explanation %}
+                      {{ record.evaluation_explanation }}
+                    {% endif %}
+                  </p>
+                </section>
+                <section class="practice-result-panel">
+                  <h5>Refine Your Answer</h5>
+                  <ul class="practice-result-fault-list" data-result-faults {% if not record or not record.evaluation_faults %}hidden{% endif %}>
+                    {% if record and record.evaluation_faults %}
+                      {% for fault in record.evaluation_faults %}
+                      <li>{{ fault }}</li>
+                      {% endfor %}
+                    {% endif %}
+                  </ul>
+                  <p class="practice-result-text" data-result-improvement>
+                    {% if record and record.improvement_tip %}
+                      {{ record.improvement_tip }}
+                    {% endif %}
+                  </p>
+                </section>
+              </div>
+              <p class="practice-results-placeholder" data-result-placeholder {% if record %}hidden{% endif %}>
+                Check your answer to see detailed feedback.
+              </p>
+            </div>
+            <p class="practice-feedback" data-result-status {% if not record %}hidden{% endif %}>
+              {% if record %}
+                {{ record.status_label }} {% if record.correct %}✓{% else %}✗{% endif %}
+              {% endif %}
+            </p>
+          </div>
+          {% else %}
+          <div class="practice-placeholder">
+            <p class="practice-placeholder-text">No practice question yet for this criterion.</p>
+          </div>
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+  </main>
+
+  <footer>
+    <p>Keep practicing and check back tomorrow for new questions.</p>
+  </footer>
+  <script>
+  document.addEventListener("DOMContentLoaded", () => {
+    document.querySelectorAll(".check-answer-form").forEach((form) => {
+      const txt = form.querySelector('textarea');
+      if (txt) {
+        if(localStorage.getItem("draft-answer-" + txt.id)) {
+          txt.value = localStorage.getItem("draft-answer-" + txt.id);
+        }
+        txt.addEventListener("input", () => {
+          localStorage.setItem("draft-answer-" + txt.id, txt.value);
+        });
+      }
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const submitButton = form.querySelector('button[type="submit"]');
+        const originalText = submitButton ? submitButton.textContent : null;
+        const practiceCard = form.closest("[data-practice-card]");
+        if (submitButton) {
+          submitButton.disabled = true;
+          submitButton.textContent = "Checking...";
+        }
+        try {
+          const response = await fetch(form.action, {
+            method: form.method || "POST",
+            body: new FormData(form),
+            headers: {
+              "X-Requested-With": "XMLHttpRequest",
+              Accept: "application/json",
+            },
+          });
+          if (!response.ok) {
+            throw new Error("Request failed");
+          }
+          const payload = await response.json();
+          if (!payload || !payload.record) {
+            throw new Error("Missing evaluation data");
+          }
+          if (payload.groups) {
+            document.querySelectorAll('input[name="groups"]').forEach((input) => {
+              input.value = payload.groups;
+            });
+          }
+          if (practiceCard) {
+            practiceCard.classList.remove("practice-open", "practice-correct", "practice-incorrect");
+            practiceCard.classList.add(payload.record.correct ? "practice-correct" : "practice-incorrect");
+            const statusEl = practiceCard.querySelector("[data-result-status]");
+            if (statusEl) {
+              statusEl.hidden = false;
+              const suffix = payload.record.correct ? " ✓" : " ✗";
+              statusEl.textContent = `${payload.record.status_label || "Reviewed"}${suffix}`;
+            }
+            const grid = practiceCard.querySelector("[data-results-grid]");
+            if (grid) {
+              grid.hidden = false;
+            }
+            const placeholder = practiceCard.querySelector("[data-result-placeholder]");
+            if (placeholder) {
+              placeholder.hidden = true;
+            }
+            const scoreEl = practiceCard.querySelector("[data-result-score]");
+            if (scoreEl) {
+              const scoreValue = payload.record.score != null ? payload.record.score : 0;
+              const maxValue = payload.record.max_score != null ? payload.record.max_score : "-";
+              scoreEl.textContent = `${scoreValue} / ${maxValue}`;
+            }
+            const explanationEl = practiceCard.querySelector("[data-result-explanation]");
+            if (explanationEl) {
+              explanationEl.textContent = payload.record.explanation || "";
+            }
+            const faultsEl = practiceCard.querySelector("[data-result-faults]");
+            if (faultsEl) {
+              faultsEl.innerHTML = "";
+              const faults = Array.isArray(payload.record.faults) ? payload.record.faults : [];
+              if (faults.length) {
+                faultsEl.hidden = false;
+                faults.slice(0, 5).forEach((fault) => {
+                  const li = document.createElement("li");
+                  li.textContent = fault;
+                  faultsEl.appendChild(li);
+                });
+              } else {
+                faultsEl.hidden = true;
+              }
+            }
+            const improvementEl = practiceCard.querySelector("[data-result-improvement]");
+            if (improvementEl) {
+              improvementEl.textContent = payload.record.improvement || "";
+            }
+          }
+        } catch (error) {
+          alert("Unable to check the answer right now. Please try again soon.");
+        } finally {
+          if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = originalText != null ? originalText : "Check Answer";
+          }
+        }
+      });
+    });
+    document.querySelectorAll(".generate-subject-form").forEach((form) => {
+      form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const submitButton = form.querySelector('button[type="submit"]');
+        const originalText = submitButton ? submitButton.textContent : null;
+        if (submitButton) {
+          submitButton.disabled = true;
+          submitButton.textContent = "Generating...";
+        }
+        try {
+          const response = await fetch(form.action, {
+            method: form.method || "POST",
+            body: new FormData(form),
+            headers: {
+              "X-Requested-With": "XMLHttpRequest",
+              Accept: "application/json",
+            },
+          });
+          if (!response.ok) {
+            throw new Error("Request failed");
+          }
+          const payload = await response.json();
+          if (payload.groups) {
+            document.querySelectorAll('input[name="groups"]').forEach((input) => {
+              input.value = payload.groups;
+            });
+          }
+          const nextUrl =
+            payload.redirect_url ||
+            (() => {
+              const url = new URL(window.location.href);
+              if (payload.message) {
+                url.searchParams.set("message", payload.message);
+              }
+              if (payload.focus_question_id) {
+                url.searchParams.set("focus_question_id", payload.focus_question_id);
+              }
+              if (payload.groups) {
+                url.searchParams.set("groups", payload.groups);
+              }
+              return url.toString();
+            })();
+          window.location.href = nextUrl;
+        } catch (error) {
+          alert("Unable to generate a practice set right now. Please try again.");
+        } finally {
+          if (submitButton) {
+            submitButton.disabled = false;
+            submitButton.textContent = originalText ?? "Generate Subject Practice Set";
+          }
+        }
+      });
+    });
+  });
+  </script>
+</body>
+</html>
